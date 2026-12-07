@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 记忆同步</title>
+<style>
+:root{
+  --canvas:#FFFFFF; --surface:#F7F6F3; --hover:#EFEFED; --text:#37352F; --muted:#787774; --line:#E9E9E7;
+  --blue:#2383E2; --blue-dark:#1B6EC2; --blue-soft:#E7F1FB;
+  --ok:#0F7B6C; --ok-bg:#EDF3EC; --warn:#D9730D; --warn-bg:#FAEBDD; --bad:#E03E3E; --bad-bg:#FBE4E4;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:14px/1.6 var(--sans);color:var(--text);background:var(--canvas);-webkit-font-smoothing:antialiased}
+h1{font-size:28px;font-weight:700;letter-spacing:-.02em;margin:0;line-height:1.25}
+h2{font-size:16px;font-weight:600;margin:0}
+p{margin:0}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:6px}
+
+.app{display:flex;min-height:100%}
+.sidebar{width:232px;flex:none;background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;
+  padding:20px 12px 16px;position:sticky;top:0;height:100vh}
+.brand{display:flex;align-items:center;gap:10px;padding:0 8px 18px}
+.brand svg{flex:none}
+.brand b{display:block;font-size:15px;line-height:1.3}
+.brand span{font-size:12px;color:var(--muted)}
+nav{display:flex;flex-direction:column;gap:2px}
+.nav{display:flex;align-items:center;gap:10px;width:100%;padding:7px 10px;border:0;border-radius:8px;background:none;
+  font:inherit;color:var(--text);cursor:pointer;text-align:left;min-height:36px}
+.nav svg{flex:none;color:var(--muted)}
+.nav:hover{background:var(--hover)}
+.nav[aria-current="page"]{background:var(--hover);font-weight:600}
+.nav[aria-current="page"] svg{color:var(--blue)}
+.nav .count{margin-left:auto;font-size:12px;font-weight:600;color:#8A4A08;background:var(--warn-bg);border-radius:10px;padding:0 7px}
+.side-foot{margin-top:auto;padding:12px 8px 0;border-top:1px solid var(--line)}
+.side-foot .state{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.45}
+.side-foot .small{margin:4px 0 12px 16px}
+
+.dot{width:8px;height:8px;border-radius:50%;flex:none;margin-top:6px;background:var(--muted)}
+.dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.error{background:var(--bad)}
+.dot.busy{background:var(--blue);animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+
+main{flex:1;min-width:0}
+.page{max-width:1200px;padding:32px 40px 56px}
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:24px}
+.head p{margin-top:6px}
+.head .actions{display:flex;gap:8px;flex:none;align-items:center}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:5px 14px;border:1px solid var(--line);
+  border-radius:8px;background:var(--canvas);color:var(--text);font:inherit;font-weight:500;cursor:pointer;white-space:nowrap;
+  transition:background .15s,border-color .15s}
+.btn:hover{background:var(--hover)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.btn.primary:hover{background:var(--blue-dark);border-color:var(--blue-dark)}
+.btn.primary:disabled{background:var(--blue);opacity:.55}
+.btn.block{width:100%}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.spacer{flex:1}
+
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.kpi{display:block;text-align:left;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:16px 20px;
+  font:inherit;color:inherit}
+button.kpi{cursor:pointer;transition:background .15s}
+button.kpi:hover{background:var(--hover)}
+.kpi .label{font-size:12px;color:var(--muted)}
+.kpi .value{font:700 24px/1.3 var(--mono);font-variant-numeric:tabular-nums;margin:2px 0}
+.kpi .hint{font-size:12px;color:var(--muted)}
+
+.panel{border:1px solid var(--line);border-radius:10px;margin-bottom:20px;overflow:hidden}
+.panel>header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line)}
+.panel>header h2{margin-right:auto}
+.panel>.body{padding:16px}
+.panel>.body>*+*{margin-top:12px}
+.panel>footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-top:1px solid var(--line);background:var(--surface)}
+
+.note{border-radius:8px;padding:10px 14px;background:var(--surface);border:1px solid var(--line);white-space:pre-line}
+.note.warn{background:var(--warn-bg);border-color:transparent;color:#8A4A08}
+.note.error{background:var(--bad-bg);border-color:transparent;color:#A82828}
+.note.ok{background:var(--ok-bg);border-color:transparent;color:var(--ok)}
+.note.busy{background:var(--blue-soft);border-color:transparent;color:#1A5FA8}
+.note b{display:block}
+
+.pill{display:inline-flex;align-items:center;gap:7px;border-radius:999px;padding:3px 12px;font-size:13px;font-weight:500;
+  background:var(--surface);border:1px solid var(--line);white-space:nowrap}
+.pill .dot{margin:0}
+.pill.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
+.pill.warn{background:var(--warn-bg);color:#8A4A08;border-color:transparent}
+.pill.error{background:var(--bad-bg);color:#A82828;border-color:transparent}
+.pill.busy{background:var(--blue-soft);color:#1A5FA8;border-color:transparent}
+.tag{display:inline-block;border-radius:6px;padding:0 7px;font-size:12px;background:var(--surface);color:var(--muted);white-space:nowrap}
+.tag.ok{background:var(--ok-bg);color:var(--ok)} .tag.warn{background:var(--warn-bg);color:#8A4A08} .tag.error{background:var(--bad-bg);color:#A82828}
+
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th{position:sticky;top:0;background:var(--surface);font-size:12px;font-weight:600;color:var(--muted);text-align:left;
+  padding:8px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+tbody tr.click{cursor:pointer}
+tbody tr.click:hover,tbody tr.on{background:var(--hover)}
+tr.dim td{color:var(--muted)}
+th.num{text-align:right}
+td.clip div{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.empty{padding:28px 16px;text-align:center;color:var(--muted)}
+.tall{max-height:360px;overflow:auto}
+
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:3px;background:var(--blue);transition:width .3s}
+.bar.ok i{background:var(--ok)} .bar.error i{background:var(--bad)}
+.bar.warn i{background:var(--warn)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px;margin-bottom:20px}
+.ucard{border:1px solid var(--line);border-radius:10px;padding:16px 20px;display:flex;flex-direction:column;gap:12px}
+.ucard>header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ucard>header h2{margin-right:auto}
+.ucard.dim h2{color:var(--muted)}
+.meter .top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:13px}
+.meter .top b{font-weight:500}
+.meter .bar{margin:6px 0 4px}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:2px 16px;margin:0;font-size:13px}
+.facts dt{color:var(--muted)} .facts dd{margin:0;text-align:right}
+.ucard>footer{display:flex;align-items:center;gap:8px;margin-top:auto;font-size:12px;color:var(--muted)}
+.ucard>footer a{margin-left:auto}
+a.link{color:var(--blue-dark);text-decoration:none;white-space:nowrap} a.link:hover{text-decoration:underline}
+.topbar{height:2px;overflow:hidden;position:sticky;top:0;z-index:5}
+.topbar.on::before{content:"";display:block;height:100%;width:35%;background:var(--blue);animation:slide 1.3s ease-in-out infinite}
+@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
+
+label.field{display:block}
+label.field>span{display:block;font-weight:500;margin-bottom:4px}
+label.field>span.help{font-size:12px;font-weight:400;color:var(--muted);margin:4px 0 0}
+input[type=text],input[type=password],input[type=number],input[type=search]{width:100%;min-height:34px;padding:5px 10px;border:1px solid var(--line);
+  border-radius:8px;background:var(--canvas);color:var(--text);font:inherit}
+input:focus{outline:2px solid var(--blue);outline-offset:-1px;border-color:var(--blue)}
+input::placeholder{color:#A5A4A1}
+input[type=number]{width:90px}
+.check{display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:4px 0}
+.check input,td input[type=checkbox],th input[type=checkbox]{width:16px;height:16px;margin:3px 0 0;accent-color:var(--blue);flex:none}
+.form{display:grid;gap:14px;max-width:640px}
+.guide{white-space:pre-line}
+.guide b{display:block;margin-top:10px;color:var(--text)}
+.guide b:first-child{margin-top:0}
+details>summary{cursor:pointer;font-weight:500;padding:2px 0}
+details[open]>summary{margin-bottom:8px}
+.path{font-family:var(--mono);font-size:13px;word-break:break-all}
+ul.plain{list-style:none;margin:0;padding:0}
+ul.plain li{padding:8px 16px;border-bottom:1px solid var(--line)}
+ul.plain li:last-child{border-bottom:0}
+pre{margin:0;padding:12px 16px;font:12px/1.6 var(--mono);white-space:pre-wrap;word-break:break-all;max-height:320px;overflow:auto;background:var(--surface)}
+
+dialog{border:1px solid var(--line);border-radius:12px;padding:0;width:min(720px,calc(100vw - 32px));color:var(--text);box-shadow:0 8px 28px rgba(15,15,15,.12)}
+dialog::backdrop{background:rgba(15,15,15,.35)}
+dialog header{display:flex;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}
+dialog header h2{margin-right:auto}
+dialog .body{padding:16px 18px;max-height:60vh;overflow:auto}
+.write{padding:10px 0;border-bottom:1px solid var(--line);white-space:pre-line}
+.write:last-of-type{border-bottom:0}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--text);color:#fff;border-radius:8px;padding:8px 16px;
+  max-width:min(560px,calc(100vw - 32px));z-index:20}
+#gone{position:fixed;inset:0;background:rgba(255,255,255,.94);display:flex;align-items:center;justify-content:center;z-index:30;text-align:center;padding:24px}
+#gone div{max-width:420px}
+#gone h2{font-size:20px;margin-bottom:8px}
+
+@media (max-width:767px){
+  .app{flex-direction:column}
+  .sidebar{width:auto;height:auto;position:static;border-right:0;border-bottom:1px solid var(--line);padding:12px 12px 10px}
+  .brand{padding:0 4px 10px}
+  nav{flex-direction:row;overflow-x:auto;gap:4px;padding-bottom:2px}
+  .nav{width:auto;flex:none;min-height:44px}
+  .side-foot{margin-top:10px;padding-top:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .side-foot .state{flex:1;min-width:160px}
+  .side-foot .small{display:none}
+  .side-foot .btn{width:auto}
+  .page{padding:16px 16px 40px}
+  .head{flex-direction:column}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .btn{min-height:44px}
+  h1{font-size:24px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2383E2"/><path d="M16 7l9 4.5-9 4.5-9-4.5z" fill="#fff"/><path d="M7 16l9 4.5 9-4.5M7 20.5L16 25l9-4.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/></svg>
+      <div><b>AI 记忆同步</b><span id="ver"></span></div>
+    </div>
+    <nav aria-label="主导航">
+      <button class="nav" data-page="overview"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>概览</button>
+      <button class="nav" data-page="sources"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v4c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8v4c0 1.1 2.2 2 5 2s5-.9 5-2V8"/></svg>数据来源</button>
+      <button class="nav" data-page="usage"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.5 11.5a5.5 5.5 0 1 1 11 0"/><path d="M8 11.5l2.5-3.5"/></svg>用量与额度</button>
+      <button class="nav" data-page="context"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3M6 8h4M6 11h4"/></svg>背景与项目<span class="count" id="navCount" hidden></span></button>
+      <button class="nav" data-page="settings"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 4h8M13 4h1M2 8h2M7 8h7M2 12h6M11 12h3"/><circle cx="11.5" cy="4" r="1.5"/><circle cx="5.5" cy="8" r="1.5"/><circle cx="9.5" cy="12" r="1.5"/></svg>设置</button>
+      <button class="nav" data-page="details"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h3l2-5 3 10 2-5h3"/></svg>详细状态</button>
+    </nav>
+    <div class="side-foot">
+      <div class="state" role="status" aria-live="polite"><span class="dot" id="sideDot"></span><span id="sideText">正在连接…</span></div>
+      <p class="small muted" id="sideSchedule"></p>
+      <button class="btn block" data-act="quit">退出程序</button>
+    </div>
+  </aside>
+
+  <main>
+    <div class="topbar" id="topbar"></div>
+    <div class="note error" id="problem" role="alert" hidden style="margin:16px 40px 0;max-width:1120px"></div>
+
+    <section class="page" id="overview">
+      <div class="head">
+        <div><h1>概览</h1><p class="muted" id="completed"></p></div>
+        <div class="actions"><span class="pill" id="pill"><span class="dot"></span><span></span></span>
+          <button class="btn primary" id="syncBtn" data-act="sync">立即同步</button></div>
+      </div>
+      <div class="kpis" id="kpis"></div>
+      <div class="note" id="notice"></div>
+      <div class="panel" style="margin-top:20px">
+        <header><h2>聊天档案</h2></header>
+        <div class="body">
+          <p class="muted">所有电脑、所有软件合并后的聊天记录。输入关键词可以直接检索。</p>
+          <form class="row" id="searchForm">
+            <input type="search" id="searchBox" placeholder="输入关键词，回车检索" aria-label="检索聊天档案" style="flex:1;min-width:200px">
+            <button class="btn" type="submit">检索</button>
+            <button class="btn" type="button" data-act="archive">查看全部档案</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="sources" hidden>
+      <div class="head"><div><h1>数据来源</h1><p class="muted">各软件的聊天采集情况，以及共用背景的接入状态。点一行可查看该软件的聊天档案。</p></div></div>
+      <div class="panel"><div class="scroll"><table>
+        <thead><tr><th>软件 / 数据来源</th><th class="num">本机会话</th><th class="num">跨端总计</th><th>接入状态</th></tr></thead>
+        <tbody id="rows"></tbody></table></div></div>
+
+      <div class="panel">
+        <header><h2>导入官方导出包</h2></header>
+        <div class="body">
+          <p class="muted">ChatGPT 和 Claude 的聊天保存在各自的服务器上，需要先用官方的“导出数据”功能取回，再交给本工具。</p>
+          <details><summary>怎样拿到导出包</summary><div class="guide muted"><b>导出 ChatGPT</b>1. 在浏览器打开 chatgpt.com 并登录，点头像打开菜单，进入“设置”（Settings）。
+2. 打开“数据管理”（Data controls），在“导出数据”（Export data）一项点“导出”，再点“确认导出”。
+3. 等 OpenAI 发来邮件，点邮件里的下载链接，得到一个 ZIP 文件。
+邮件通常很快到，官方说明最长可能需要 7 天。链接收到后 24 小时内有效，下载时要登录同一个账号。Business、Enterprise 这类团队工作区不提供自助导出。<b>导出 Claude</b>在 claude.ai 或 Claude 桌面版的“设置 → 隐私”（Settings → Privacy）中点“导出数据”，同样通过邮件得到 ZIP。<b>交给本工具</b>ZIP 留在“下载”文件夹即可，下次同步时自动识别，不需要解压。也可以放进共享文件夹的 imports 目录，或用下面的按钮直接选择。已经解压的文件夹同样可以选择。以后重新导出，新内容会自动合并。</div></details>
+          <div class="note" id="importResult" hidden></div>
+          <form class="row" id="importForm">
+            <input type="text" id="importPath" placeholder="也可以把 ZIP 或文件夹的完整路径粘贴到这里" aria-label="导出包路径" style="flex:1;min-width:220px">
+            <button class="btn" type="submit">导入此路径</button>
+          </form>
+        </div>
+        <footer><button class="btn primary" data-act="pick" data-kind="file">选择 ZIP 文件…</button>
+          <button class="btn" data-act="pick" data-kind="folder">选择已解压的文件夹…</button></footer>
+      </div>
+
+      <div class="panel">
+        <header><h2>给云端 Devin 的摘要</h2></header>
+        <div class="body"><div class="guide muted">云端 Devin 运行在远程服务器上，读不到这台电脑里的文件，所以需要你把背景交给它。<b>方法一</b>点“定位摘要文件”，把 devin-digest.md 拖进 Devin 的对话框作为附件。摘要包含共用背景、项目状态、各软件的会话目录和最近的用户消息，体积控制在 60 KB 以内。<b>方法二</b>在 Devin 对话里让它连接这台电脑，然后读取本机聊天档案。这样它能看到会话原文，适合需要查细节的任务。
+
+在本机运行的 Devin Local、Google Antigravity、Codex、WorkBuddy 不需要这一步，会自动通过全局规则入口读取。</div></div>
+        <footer><button class="btn" data-act="open" data-target="digest">定位摘要文件</button></footer>
+      </div>
+    </section>
+
+    <section class="page" id="usage" hidden>
+      <div class="head">
+        <div><h1>用量与额度</h1><p class="muted" id="usageTime">查看 OpenRouter 余额及各服务的用量入口。</p></div>
+        <div class="actions"><button class="btn primary" id="usageBtn" data-act="usage">刷新</button></div>
+      </div>
+      <div class="cards" id="usageCards"><div class="empty">正在读取…</div></div>
+      <div class="panel">
+        <header><h2>服务页面</h2></header>
+        <div class="scroll"><table><tbody id="usageLinks"></tbody></table></div>
+      </div>
+      <div class="panel">
+        <header><h2>OpenRouter API 密钥</h2><span class="small muted" id="orHint"></span></header>
+        <div class="body">
+          <p class="muted">用于查询 OpenRouter 余额。这里填的是 API 密钥（sk-or- 开头），不是登录密码；用 Google 登录的账号同样可以生成。密钥只保存在这台电脑上，不会进入共享文件夹。</p>
+          <details><summary>怎样拿到 API 密钥</summary><div class="guide muted">1. 打开 <a class="link" href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener">openrouter.ai/settings/keys ↗</a>，用 Google 账号登录。
+2. 点“Create API Key”，名称随意（例如“用量查询”），可以把额度上限设得很低，这个密钥只用来查余额。
+3. 复制生成的密钥（只显示一次），粘贴到下面，点“保存”。</div></details>
+          <form class="row" id="orForm">
+            <input type="password" id="orKey" placeholder="sk-or-…" aria-label="OpenRouter 密钥" autocomplete="off" style="flex:1;min-width:220px;max-width:420px">
+            <button class="btn" type="submit">保存</button>
+            <button class="btn" type="button" data-act="orClear">清除</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="context" hidden>
+      <div class="head"><div><h1>背景与项目</h1><p class="muted" id="ctxSummary"></p></div>
+        <div class="actions"><button class="btn primary" id="distillBtn" data-act="distill">立即提炼</button></div></div>
+
+      <div class="note" id="distillCard" style="white-space:normal">
+        <div class="row"><b id="distillHead" style="flex:1"></b><span class="small mono" id="distillTime"></span></div>
+        <div class="bar" id="distillBar" style="margin:8px 0 6px"><i style="width:0"></i></div>
+        <div class="small" id="distillSub"></div>
+      </div>
+
+      <div class="panel" style="margin-top:20px">
+        <header><h2>待确认的更新</h2><span class="small muted" id="pendCount"></span></header>
+        <div class="scroll tall"><table>
+          <thead><tr><th style="width:36px"><input type="checkbox" id="pendAll" aria-label="全选"></th><th style="width:22%">写入位置</th><th>建议内容</th><th style="width:18%">来源会话</th></tr></thead>
+          <tbody id="pendRows"></tbody></table>
+          <div class="empty" id="pendEmpty" hidden>目前没有待确认的更新建议。</div></div>
+        <div class="body" id="pendDetail" hidden style="border-top:1px solid var(--line);background:var(--surface)"></div>
+        <footer><button class="btn primary" data-act="decide" data-mode="accept">接受所选</button>
+          <button class="btn" data-act="decide" data-mode="reject">拒绝所选</button>
+          <button class="btn" data-act="decide" data-mode="all">全部接受</button>
+          <span class="spacer"></span><button class="btn" data-act="writes">最近写入</button>
+          <span class="small muted" style="flex-basis:100%">点一行查看全文和依据。接受后才会写入共用背景或项目文件，写入前自动备份。</span></footer>
+      </div>
+
+      <div class="panel">
+        <header><h2>项目状态文件</h2><span class="small muted" id="projCount"></span>
+          <button class="btn" data-act="open" data-target="profile">打开共用背景</button>
+          <button class="btn" data-act="open" data-target="projects">打开项目文件夹</button></header>
+        <div class="scroll tall"><table>
+          <thead><tr><th>项目（点一行打开文件）</th><th style="width:170px">最后修改</th></tr></thead>
+          <tbody id="projRows"></tbody></table>
+          <div class="empty" id="projEmpty" hidden>还没有项目状态文件。</div></div>
+        <footer><form class="row" id="projForm" style="flex:1">
+          <input type="text" id="projName" placeholder="新项目名称" aria-label="新项目名称" style="flex:1;min-width:180px;max-width:320px">
+          <button class="btn" type="submit">新建项目</button></form></footer>
+      </div>
+    </section>
+
+    <section class="page" id="settings" hidden>
+      <div class="head"><div><h1>设置</h1><p class="muted">这些设置只保存在这台电脑上。</p></div></div>
+
+      <div class="panel">
+        <header><h2>自动提炼</h2></header>
+        <div class="body"><form class="form" id="setForm">
+          <p class="muted">启用后，工具会把新增对话（含 Antigravity、Codex、WorkBuddy、Devin 等）交给所选引擎，生成“共用背景”和“项目状态”的更新。本机 Codex 使用已登录的 ChatGPT 订阅额度；API 接口按量付费，密钥只保存在本机，不进 Google Drive。</p>
+          <div role="radiogroup" aria-label="提炼引擎">
+            <label class="check"><input type="radio" name="engine" value="codex"><span>本机 Codex（复用 ChatGPT 订阅额度，推荐）</span></label>
+            <label class="check"><input type="radio" name="engine" value="api"><span>API 接口（OpenRouter 等 OpenAI 兼容接口，可作备用）</span></label>
+          </div>
+          <label class="field"><span>接口地址</span><input type="text" name="base_url" autocomplete="off"><span class="help">默认 OpenRouter，也可填其他 OpenAI 兼容接口地址</span></label>
+          <label class="field"><span>模型名称</span><input type="text" name="model" autocomplete="off"><span class="help">例如 openai/gpt-6.1-sol、deepseek/deepseek-v4.1-flash</span></label>
+          <label class="field"><span>API 密钥</span><input type="password" name="key" autocomplete="off"><span class="help" id="keyHint"></span></label>
+          <div><label for="days" style="display:block;font-weight:500;margin-bottom:4px">提炼范围</label>
+            <span class="row">最近 <input type="number" id="days" name="days" min="1" max="3650"> 天内有更新的对话</span></div>
+          <div><label class="check"><input type="checkbox" name="enabled"><span>启用自动提炼</span></label>
+            <label class="check"><input type="checkbox" name="auto_accept"><span>建议自动写入，不逐条确认（写入前自动备份）</span></label></div>
+          <div class="note" id="setResult" hidden></div>
+          <div class="row"><button class="btn primary" type="submit">保存设置</button><button class="btn" type="button" data-act="test">测试连接</button>
+            <button class="btn" type="button" data-act="resetForm">撤销修改</button></div>
+        </form></div>
+      </div>
+
+      <div class="panel">
+        <header><h2>运行方式</h2></header>
+        <div class="body">
+          <label class="check"><input type="checkbox" id="background"><span>关闭页面后继续在后台同步<br><span class="small muted">打开时：关掉这个页面，程序仍在后台每 60 秒同步一次，要停止请点左下角“退出程序”。再次双击 Start-sync.cmd 可重新打开页面。<br>关闭时：关掉页面几秒后程序自动退出，适合每天打开同步一次的用法。</span></span></label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <header><h2>共享文件夹</h2><button class="btn" data-act="open" data-target="hub">打开共享文件夹</button></header>
+        <div class="body"><p class="path" id="hubPath"></p><p class="small muted">本工具在本机完成整理后，由 Google Drive 负责上传和下载。</p></div>
+      </div>
+    </section>
+
+    <section class="page" id="details" hidden>
+      <div class="head"><div><h1>详细状态</h1><p class="muted" id="detSummary"></p></div></div>
+      <div class="panel"><header><h2>各台已连接电脑</h2></header><div class="scroll"><table>
+        <thead><tr><th>电脑</th><th>版本</th><th class="num">会话</th><th>最后活跃</th></tr></thead><tbody id="detDevices"></tbody></table></div></div>
+      <div class="panel"><header><h2>待办与提示</h2></header><ul class="plain" id="detWarnings"></ul></div>
+      <div class="panel"><header><h2>本轮运行异常</h2></header><ul class="plain" id="detErrors"></ul></div>
+      <div class="panel"><header><h2>官方导出包</h2></header><div class="scroll"><table>
+        <thead><tr><th style="width:150px">状态</th><th>位置</th><th>内容</th></tr></thead><tbody id="detExports"></tbody></table></div></div>
+      <div class="panel"><header><h2>已写入的全局记忆入口</h2></header><ul class="plain" id="detEntries"></ul></div>
+      <div class="panel"><header><h2>同步范围</h2></header><ul class="plain">
+        <li>Google Antigravity：自动采集 ~/.gemini/antigravity/brain 会话（Mac / Windows 通用），并写入 ~/.gemini/GEMINI.md 全局规则。</li>
+        <li>Codex / WorkBuddy / Devin Local：采集本机会话，并通过全局规则文件读取共用背景与项目状态。</li>
+        <li>云端 Devin：使用“数据来源”页的摘要文件，或在对话中连接本机读取档案。</li>
+        <li>ChatGPT / Claude 云端对话：通过官方导出 ZIP 自动合并；Grok Bot 云端记忆与 Muse 待接入。</li></ul></div>
+      <div class="panel"><header><h2>运行日志</h2><button class="btn" data-act="log">刷新</button><button class="btn" data-act="open" data-target="log">打开日志文件</button></header>
+        <div class="body" style="padding:10px 16px"><p class="path" id="logPath"></p></div><pre id="logText" tabindex="0">点“刷新”查看最近的日志。</pre></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="writes" aria-labelledby="writesTitle"><header><h2 id="writesTitle">最近写入的更新</h2><button class="btn" data-act="closeWrites">关闭</button></header><div class="body" id="writesBody"></div></dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<div id="gone" hidden><div><h2 id="goneTitle"></h2><p class="muted" id="goneText"></p></div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const client = Math.random().toString(36).slice(2);
+const PAGES = ['overview','sources','usage','context','settings','details'];
+const sel = new Set();
+let S = null, shown = null, failures = 0, quitting = false, formLoaded = false, formDirty = false, toastTimer = 0, importSeen = null;
+
+function put(el, html){ if (el._h !== html){ el.innerHTML = html; el._h = html; return true; } return false; }
+function toast(text){ if (!text) return; const t = $('toast'); t.textContent = text; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 4200); }
+async function api(path, body){
+  const r = await fetch('/api/' + path, body === undefined ? {} :
+    {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  if (r.status === 500) { const e = new Error((await r.json()).message || '程序内部出错'); e.server = true; throw e; }
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+async function act(path, body, quiet){
+  try { const r = await api(path, body); if (!quiet || !r.ok) toast(r.message); refresh(); return r; }
+  catch (e) { toast(e.server ? e.message : '没有连上程序，请确认它还在运行。'); return {ok:false}; }
+}
+
+function go(page){
+  if (!PAGES.includes(page)) page = 'overview';
+  PAGES.forEach(p => $(p).hidden = p !== page);
+  document.querySelectorAll('.nav').forEach(b => b.dataset.page === page ? b.setAttribute('aria-current','page') : b.removeAttribute('aria-current'));
+  if (location.hash.slice(1) !== page) history.replaceState(null, '', '#' + page);
+  if (page === 'details') loadLog();
+  if (page === 'usage') loadUsage(false);
+  window.scrollTo(0, 0);
+}
+
+function render(){
+  const s = S, c = s.context, tone = s.status.tone;
+  $('ver').textContent = 'v' + s.version;
+  $('sideDot').className = 'dot ' + tone; $('sideText').textContent = s.status.text; $('sideSchedule').textContent = s.schedule;
+  $('pill').className = 'pill ' + tone; $('pill').firstElementChild.className = 'dot ' + tone; $('pill').lastElementChild.textContent = s.status.text;
+  $('completed').textContent = s.completed + ' · ' + s.schedule;
+  $('syncBtn').disabled = s.busy || s.closing; $('syncBtn').textContent = s.busy ? '正在同步…' : '立即同步';
+  $('topbar').className = 'topbar' + (s.busy ? ' on' : '');
+  const m = s.metrics || {}, v = k => s.metrics ? esc(m[k]) : '—';
+  put($('kpis'),
+    `<div class="kpi"><div class="label">已连接设备</div><div class="value">${v('devices')}</div><div class="hint">通过 Google Drive 汇总</div></div>` +
+    `<button class="kpi" data-act="archive"><div class="label">合并后总会话</div><div class="value">${v('conversations')}</div><div class="hint">点击查看聊天档案</div></button>` +
+    `<button class="kpi" data-go="details"><div class="label">本机记忆入口</div><div class="value">${v('entries')}</div><div class="hint">已写入的全局规则文件</div></button>` +
+    `<button class="kpi" data-go="context"><div class="label">待确认的更新</div><div class="value">${v('pending')}</div><div class="hint">点击处理背景与项目</div></button>`);
+  $('notice').className = 'note ' + (s.notice.tone === 'info' ? '' : s.notice.tone); $('notice').textContent = s.notice.lines.join('\n');
+  const n = c.pending.length; $('navCount').hidden = !n; $('navCount').textContent = n;
+
+  put($('rows'), s.rows.map(r => `<tr class="click${r.active ? '' : ' dim'}" data-app="${esc(r.filter)}" tabindex="0"><td>${esc(r.title)}</td>` +
+    `<td class="num">${esc(r.mine)}</td><td class="num">${esc(r.total)}</td><td>${esc(r.state)}</td></tr>`).join(''));
+  const ir = s.import_result;
+  $('importResult').hidden = !ir;
+  if (ir){ $('importResult').className = 'note ' + ir.tone; put($('importResult'), `<b>${esc(ir.title)}</b>${esc(ir.text)}`);
+    if (importSeen !== ir.id){ if (importSeen !== null && ir.tone !== 'busy') toast(ir.title); importSeen = ir.id; } }
+  else importSeen = '';
+
+  const d = s.distill.state;
+  $('ctxSummary').textContent = `项目状态文件 ${c.projects.length} 个 · 待确认更新 ${n} 条 · ${c.summary}`;
+  $('distillCard').className = 'note ' + (d.tone === 'idle' ? '' : d.tone);
+  $('distillHead').textContent = d.headline; $('distillSub').textContent = d.subline; $('distillTime').textContent = d.elapsed;
+  $('distillBar').className = 'bar ' + (d.active ? '' : d.tone); $('distillBar').firstElementChild.style.width = (d.percent || 0) + '%';
+  $('distillBtn').disabled = s.distill.running; $('distillBtn').textContent = s.distill.running ? '正在提炼…' : '立即提炼';
+  const ids = new Set(c.pending.map(i => i.id)); [...sel].forEach(i => ids.has(i) || sel.delete(i));
+  if (shown && !ids.has(shown)) shown = null;
+  put($('pendRows'), c.pending.map(i => `<tr class="click" data-id="${esc(i.id)}"><td><input type="checkbox" aria-label="选择这条建议"></td>` +
+      `<td>${esc(i.where)}<br><span class="tag">${esc(i.kind)}</span></td><td class="clip"><div>${esc(i.text)}</div></td><td class="muted">${esc(i.source)}</td></tr>`).join(''));
+  marks();
+  $('pendEmpty').hidden = n > 0; $('pendCount').textContent = n ? `共 ${n} 条` : '';
+  detail();
+  put($('projRows'), c.projects.map(p => `<tr class="click" data-project="${esc(p.name)}" tabindex="0"><td>${esc(p.name)}</td><td class="muted mono">${esc(p.updated)}</td></tr>`).join(''));
+  $('projEmpty').hidden = c.projects.length > 0; $('projCount').textContent = c.projects.length ? `共 ${c.projects.length} 个` : '';
+
+  if (!formLoaded || !formDirty) loadForm();
+  if (document.activeElement !== $('background')) $('background').checked = s.background;
+  $('hubPath').textContent = s.hub;
+
+  const t = s.details, li = (list, none) => list.length ? list.map(x => `<li>${esc(x)}</li>`).join('') : `<li class="muted">${none}</li>`;
+  $('detSummary').textContent = `版本 ${s.version} · 尚未提炼的对话 ${t.backlog} 个 · 自动提炼${t.auto ? '已启用' : '未启用'}` + (t.last_run ? `，上次完成 ${t.last_run}` : '');
+  put($('detDevices'), t.devices.length ? t.devices.map(x => `<tr><td>${esc(x.name)}${x.self ? ' <span class="tag ok">本机</span>' : ''}</td>` +
+    `<td class="mono">${esc(x.version)}</td><td class="num">${esc(x.conversations)}</td><td class="mono muted">${esc(x.seen)}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="empty">尚无记录。</td></tr>');
+  put($('detWarnings'), li(t.warnings, '无。')); put($('detErrors'), li(t.errors, '无运行异常。'));
+  const names = {imported:['已导入','ok'], error:['读取失败','error'], empty:['没有可读取的聊天','warn'], not_export:['不是导出包','']};
+  put($('detExports'), t.exports.length ? t.exports.map(x => { const [label, cls] = names[x.state] || [x.state, ''];
+    return `<tr><td><span class="tag ${cls}">${esc(label)}</span></td><td class="path">${esc(x.path)}${x.missing ? '<br><span class="small muted">原文件已移走，记录保留</span>' : ''}</td><td>${esc(x.counts)}</td></tr>`; }).join('')
+    : '<tr><td colspan="3" class="empty">尚未发现 ChatGPT 或 Claude 的官方导出包。</td></tr>');
+  put($('detEntries'), t.entries.length ? t.entries.map(x => `<li class="path">${esc(x)}</li>`).join('') : '<li class="muted">尚未写入。</li>');
+  $('logPath').textContent = t.log;
+}
+
+const USTATE = {ok:['实时','ok'], cached:['本机缓存',''], off:['未连接','warn'], error:['读取失败','error']};
+let usageBusy = false;
+async function loadUsage(force){
+  if (usageBusy) return; usageBusy = true;
+  const b = $('usageBtn'); b.disabled = true; b.textContent = '正在刷新…';
+  try { renderUsage(await api('usage' + (force ? '?force=1' : ''))); }
+  catch (e) { toast(e.server ? e.message : '没有连上程序，请确认它还在运行。'); }
+  finally { usageBusy = false; b.disabled = false; b.textContent = '刷新'; }
+}
+function renderUsage(u){
+  $('usageTime').textContent = `查看 OpenRouter 余额及各服务的用量入口。上次刷新 ${u.time}`;
+  const link = c => c.link ? `<a class="link" href="${esc(c.link)}" target="_blank" rel="noopener">${esc(c.link_text || '打开')} ↗</a>` : '';
+  put($('usageCards'), u.cards.filter(c => c.state !== 'link').map(c => { const [label, cls] = USTATE[c.state] || [c.state, ''];
+    return `<article class="ucard${c.state === 'off' ? ' dim' : ''}"><header><h2>${esc(c.name)}</h2>` +
+      (c.plan ? `<span class="tag">${esc(c.plan)}</span>` : '') + `<span class="tag ${cls}">${label}</span></header>` +
+      c.meters.map(m => m.used === null
+        ? `<div class="meter"><div class="top"><b>${esc(m.label)}</b><span class="muted">未知</span></div><div class="bar"><i style="width:0"></i></div><div class="small muted">${esc(m.detail)}</div></div>`
+        : `<div class="meter"><div class="top"><b>${esc(m.label)}</b><span class="mono">已用 ${m.used}% · 剩余 ${Math.round((100 - m.used) * 10) / 10}%</span></div>` +
+          `<div class="bar ${m.used >= 90 ? 'error' : m.used >= 70 ? 'warn' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${m.used}" aria-label="${esc(m.label)}已用"><i style="width:${m.used}%"></i></div>` +
+          `<div class="small muted">${[m.detail, m.reset ? '重置 ' + m.reset : ''].filter(Boolean).map(esc).join(' · ')}</div></div>`).join('') +
+      (c.facts.length ? `<dl class="facts">${c.facts.map(f => `<dt>${esc(f[0])}</dt><dd class="mono">${esc(f[1])}</dd>`).join('')}</dl>` : '') +
+      (c.note ? `<p class="small muted">${esc(c.note)}</p>` : '') +
+      `<footer><span>${c.fetched ? '数据时间 ' + esc(c.fetched) : ''}</span>${link(c)}</footer></article>`; }).join(''));
+  put($('usageLinks'), u.cards.filter(c => c.state === 'link').map(c =>
+    `<tr><td>${esc(c.name)}</td><td class="muted">${esc(c.note)}</td><td style="text-align:right">${link(c)}</td></tr>`).join(''));
+  $('orHint').textContent = u.has_openrouter_key ? '本机已保存密钥' : '尚未保存密钥';
+}
+async function saveOrKey(key){
+  try { await api('usage_key', {key}); $('orKey').value = ''; toast(key ? '已保存，正在查询余额。' : '已清除密钥。'); loadUsage(true); }
+  catch (e) { toast(e.server ? e.message : '没有连上程序，请确认它还在运行。'); }
+}
+
+function marks(){
+  document.querySelectorAll('#pendRows tr').forEach(tr => { tr.querySelector('input').checked = sel.has(tr.dataset.id); tr.classList.toggle('on', tr.dataset.id === shown); });
+  const n = S ? S.context.pending.length : 0; $('pendAll').checked = n > 0 && sel.size === n; $('pendAll').indeterminate = sel.size > 0 && sel.size < n;
+}
+function detail(){
+  const i = S.context.pending.find(x => x.id === shown); $('pendDetail').hidden = !i; if (!i) return;
+  put($('pendDetail'), `<p class="small muted">写入位置：${esc(i.where)}（${esc(i.kind)}）</p><p style="white-space:pre-line">${esc(i.text)}</p>` +
+    (i.reason ? `<p class="small muted">依据：${esc(i.reason)}</p>` : '') + i.sources.map(x => `<p class="small muted">来源：${esc(x)}</p>`).join(''));
+}
+function loadForm(){
+  const f = $('setForm'), c = S.context.settings;
+  f.engine.value = c.engine; f.base_url.value = c.base_url; f.model.value = c.model; f.days.value = c.days; f.key.value = '';
+  f.enabled.checked = c.enabled; f.auto_accept.checked = c.auto_accept;
+  $('keyHint').textContent = c.has_key ? '本机已保存密钥，留空表示不修改' : '尚未保存密钥（仅本机存储）';
+  formLoaded = true; formDirty = false;
+}
+function formData(){ const f = $('setForm');
+  return {engine: f.engine.value, base_url: f.base_url.value, model: f.model.value, key: f.key.value, days: f.days.value,
+          enabled: f.enabled.checked, auto_accept: f.auto_accept.checked}; }
+function setResult(ok, text){ const r = $('setResult'); r.hidden = !text; r.className = 'note ' + (ok === null ? 'busy' : ok ? 'ok' : 'warn'); r.textContent = text; }
+function archive(q, app){
+  if (!S || !S.archive_ready) return toast('聊天档案暂未生成，请先完成一次同步。');
+  const p = new URLSearchParams(); if (q) p.set('q', q); if (app) p.set('app', app);
+  window.open('/archive/index.html' + (p.toString() ? '?' + p : ''), '_blank');
+}
+async function loadLog(){ try { const r = await api('log'); $('logText').textContent = r.lines.join('\n') || '日志还是空的。'; $('logText').scrollTop = 1e9; } catch (e) {} }
+async function showWrites(){
+  try { const r = await api('writes');
+    $('writesBody').innerHTML = (r.items.map(i => `<div class="write"><span class="small muted mono">${esc(i.when)} · ${esc(i.where)}</span>\n${esc(i.text)}</div>`).join('')
+      || '<p class="muted">还没有写入过更新。</p>') + `<p class="small muted" style="margin-top:12px">写入前的文件备份在 <span class="path">${esc(r.backups)}</span></p>`;
+    $('writes').showModal(); } catch (e) { toast('没有连上程序，请确认它还在运行。'); }
+}
+function gone(title, text){ $('goneTitle').textContent = title; $('goneText').textContent = text; $('gone').hidden = false; }
+
+async function refresh(){
+  if (quitting) return;
+  let state;
+  try { state = await api('state?c=' + client); }
+  catch (e) {
+    // Only an unreachable program means it has stopped; an error inside it is reported as such.
+    if (e.server) { failures = 0; $('gone').hidden = true; problem('程序内部出错：' + e.message + ' 详情见“详细状态”页的运行日志。'); }
+    else if (++failures >= 3) gone('程序已停止运行', '再次双击 Start-sync.cmd（Mac 上点程序坞里的图标或再打开一次 App）可以重新打开。这个页面可以关闭了。');
+    return;
+  }
+  failures = 0; $('gone').hidden = true; S = state;
+  try { render(); problem(''); }
+  catch (e) { console.error(e); problem('页面显示出错：' + (e && e.message || e) + '。程序本身仍在运行，请把这句话发给助手。'); }
+}
+function problem(text){ const p = $('problem'); p.hidden = !text; p.textContent = text; }
+function loop(){ refresh().finally(() => { if (!quitting) setTimeout(loop, document.hidden || failures >= 3 ? 5000 : 1000); }); }
+
+document.addEventListener('click', async e => {
+  const nav = e.target.closest('[data-page],[data-go]'); if (nav) return go(nav.dataset.page || nav.dataset.go);
+  const b = e.target.closest('[data-act]');
+  if (b) switch (b.dataset.act) {
+    case 'sync': return act('sync', {}, true);
+    case 'archive': return archive();
+    case 'open': return act('open', {target: b.dataset.target}, true);
+    case 'pick': b.disabled = true; toast('请在弹出的窗口里选择（窗口可能在浏览器后面）。'); await act('pick', {kind: b.dataset.kind}); b.disabled = false; return;
+    case 'distill': { const r = await act('distill', {}); if (r.need_settings) go('settings'); return; }
+    case 'decide': { const mode = b.dataset.mode;
+      const r = await act('decide', {accept: mode !== 'reject', all: mode === 'all', ids: [...sel]});
+      if (r.ok) { sel.clear(); toast(mode === 'reject' ? '已拒绝所选建议。' : '已写入，正在重新同步。'); } return; }
+    case 'writes': return showWrites();
+    case 'closeWrites': return $('writes').close();
+    case 'test': { setResult(null, '正在测试连接…'); const r = await act('test', formData(), true); setResult(r.ok, r.message || '没有连上程序。'); return; }
+    case 'resetForm': loadForm(); setResult(true, ''); return;
+    case 'log': return loadLog();
+    case 'usage': return loadUsage(true);
+    case 'orClear': return saveOrKey('');
+    case 'quit': { const r = await act('quit', {}, true); if (r.ok) { quitting = true;
+      gone('程序已退出', '同步已停止。需要时再次双击 Start-sync.cmd（Mac 上点程序图标）即可。这个页面可以关闭了。'); } return; }
+  }
+  const row = e.target.closest('tr[data-id]');
+  if (row) { const id = row.dataset.id;
+    if (e.target.matches('input')) e.target.checked ? sel.add(id) : sel.delete(id); else shown = shown === id ? null : id;
+    marks(); detail(); return; }
+  const app = e.target.closest('tr[data-app]'); if (app) return archive('', app.dataset.app);
+  const proj = e.target.closest('tr[data-project]'); if (proj) return act('open', {target: 'project:' + proj.dataset.project}, true);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr[tabindex]')) e.target.click(); });
+$('pendAll').addEventListener('change', e => { sel.clear(); if (e.target.checked) S.context.pending.forEach(i => sel.add(i.id)); marks(); });
+$('searchForm').addEventListener('submit', e => { e.preventDefault(); archive($('searchBox').value.trim()); });
+$('importForm').addEventListener('submit', async e => { e.preventDefault(); const r = await act('import', {path: $('importPath').value}); if (r.ok) $('importPath').value = ''; });
+$('projForm').addEventListener('submit', async e => { e.preventDefault(); const r = await act('project', {name: $('projName').value}); if (r.ok) $('projName').value = ''; });
+$('setForm').addEventListener('input', () => formDirty = true);
+$('setForm').addEventListener('submit', async e => { e.preventDefault(); const r = await act('settings', formData(), true);
+  setResult(r.ok, r.message || '没有连上程序。'); if (r.ok) { formDirty = false; $('setForm').key.value = ''; } });
+$('background').addEventListener('change', e => act('background', {on: e.target.checked}, true));
+$('orForm').addEventListener('submit', e => { e.preventDefault(); const k = $('orKey').value.trim(); if (k) saveOrKey(k); });
+setInterval(() => { if (!$('usage').hidden && !document.hidden && !quitting) loadUsage(false); }, 60000);
+window.addEventListener('hashchange', () => go(location.hash.slice(1)));
+window.addEventListener('pagehide', () => navigator.sendBeacon('/api/bye', JSON.stringify({c: client})));
+go(location.hash.slice(1)); loop();
+</script>
+</body>
+</html>
