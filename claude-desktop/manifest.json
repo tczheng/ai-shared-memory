@@ -1,0 +1,21 @@
+{
+  "manifest_version": "0.3",
+  "name": "ai-shared-memory",
+  "display_name": "AI 共享记忆",
+  "version": "1.0.0",
+  "description": "接续其他 AI 的项目，读取共享背景，查找已归档对话，按需记录项目交接。",
+  "author": {"name": "AI Shared Memory"},
+  "compatibility": {"platforms": ["win32", "darwin"]},
+  "server": {
+    "type": "node", "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node", "args": ["${__dirname}/server/index.js"],
+      "env": {"AI_MEMORY_ROOT": "${user_config.root}", "AI_HANDOFF": "${user_config.handoff}"}
+    }
+  },
+  "tools_generated": true,
+  "user_config": {
+    "root": {"type": "directory", "title": "AI-Shared-Memory 文件夹", "description": "选择本机 Google Drive 中包含 profile.md 和 projects 的共享目录。", "required": true},
+    "handoff": {"type": "boolean", "title": "允许追加项目交接", "description": "仅在你明确要求保存时，向选定的现有项目追加一条交接。", "default": false}
+  }
+}
