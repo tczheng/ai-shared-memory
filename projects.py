@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 import sync_memory as collector
+import memory_store
 
 SECTIONS = ('目标', '现状', '已做决定', '下一步', '交接记录')
 # These sections describe the present, so a confirmed update replaces them. The others only grow.
@@ -144,8 +145,56 @@ def source_note(item):
 
 def describe(item):
     if item.get('target') == 'profile':
-        return '共用背景'
+        where = item.get('file') or ''
+        return '共用背景' + (f' · {where}' if where else '')
     return f'{safe_name(item.get("project", ""))} · {item.get("section", "")}'
+
+
+def _save(path, previous, updated, backups):
+    if previous:
+        stamp = datetime.now(collector.TZ).strftime('%Y%m%d-%H%M%S')
+        collector.write_atomic(Path(backups) / f'{path.stem}-{stamp}.md', previous)
+        # Another computer or an AI may have edited the file since it was read.
+        if path.read_text(encoding='utf-8-sig') != previous:
+            raise RuntimeError(f'{path.name} 刚被修改过，请稍后再试')
+    collector.write_atomic(path, updated)
+    return path
+
+
+def _dated(item, one_line):
+    if re.match(r'^\d{4}-\d{2}-\d{2}', one_line):
+        return one_line
+    sources = item.get('sources') or []
+    day = str(sources[0].get('date', ''))[:10] if sources else ''
+    return f'{day or today()}：{one_line}'
+
+
+def apply_fact(hub, profile, item, backups):
+    """Write one background fact: replace the fact it updates, or add it to the right file."""
+    one_line = _dated(item, re.sub(r'\s*\n\s*', ' ', str(item.get('text', '')).strip()))
+    line = f'- {one_line}{source_note(item)}'
+    known = memory_store.facts(hub, profile)
+    old = next((f for f in known if f['id'] == item.get('replaces')), None) if item.get('action') == 'update' else None
+    if old is not None:
+        path = Path(old['path'])
+        previous = path.read_text(encoding='utf-8-sig')
+        lines = previous.split('\n')
+        at = next((i for i, value in enumerate(lines)
+                   if memory_store.fact_text(value) and memory_store.fact_id(memory_store.fact_text(value)) == old['id']), None)
+        if at is None:
+            raise RuntimeError(f'{path.name} 刚被修改过，请稍后再试')
+        lines[at] = line
+        return _save(path, previous, '\n'.join(lines), backups)
+    if not memory_store.active(hub):
+        return None  # handled by the profile.md branch of apply()
+    path, label = memory_store.target_path(hub, item.get('file'))
+    if label == 'core' and memory_store.core_size(hub) + len(line) > memory_store.CORE_LIMIT:
+        path, label = memory_store.target_path(hub, 'topics/' + memory_store.INBOX)
+    previous = path.read_text(encoding='utf-8-sig') if path.exists() else ''
+    if one_line in previous:
+        return None
+    base = previous or memory_store.new_file_text(label)
+    return _save(path, previous, memory_store.append_line(base, line), backups)
 
 
 def apply(hub, profile, item, backups):
@@ -154,6 +203,10 @@ def apply(hub, profile, item, backups):
     if not text:
         return None
     note = source_note(item)
+    if item.get('target') == 'profile' and (memory_store.active(hub) or item.get('action') == 'update'):
+        changed = apply_fact(hub, profile, item, backups)
+        if changed is not None or memory_store.active(hub):
+            return changed
     if item.get('target') == 'profile':
         path, heading = Path(profile), PROFILE_SECTION
         previous = path.read_text(encoding='utf-8-sig') if path.exists() else ''

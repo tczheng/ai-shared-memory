@@ -306,6 +306,15 @@ dialog .body{padding:16px 18px;max-height:60vh;overflow:auto}
       </div>
 
       <div class="panel" style="margin-top:20px">
+        <header><h2>共用背景</h2><span class="small muted" id="memMode"></span>
+          <button class="btn" data-act="open" data-target="background">打开背景</button></header>
+        <div class="body" id="memBody"></div>
+        <footer id="memFoot" hidden><button class="btn" data-act="open" data-target="memory_draft">查看草稿</button>
+          <button class="btn primary" data-act="memEnable">启用分层背景</button>
+          <span class="small muted" style="flex-basis:100%">启用后，各 AI 每次只读 core.md，主题文件按需读取，私密文件不在读取指引中列出，但会随目录同步，提炼时可能发送给所选引擎。原 profile.md 保留不动，尚未升级的电脑写进去的新条目会自动移到 topics/待归类.md。</span></footer>
+      </div>
+
+      <div class="panel">
         <header><h2>待确认的更新</h2><span class="small muted" id="pendCount"></span></header>
         <div class="scroll tall"><table>
           <thead><tr><th style="width:36px"><input type="checkbox" id="pendAll" aria-label="全选"></th><th style="width:22%">写入位置</th><th>建议内容</th><th style="width:18%">来源会话</th></tr></thead>
@@ -321,7 +330,6 @@ dialog .body{padding:16px 18px;max-height:60vh;overflow:auto}
 
       <div class="panel">
         <header><h2>项目状态文件</h2><span class="small muted" id="projCount"></span>
-          <button class="btn" data-act="open" data-target="profile">打开共用背景</button>
           <button class="btn" data-act="open" data-target="projects">打开项目文件夹</button></header>
         <div class="scroll tall"><table>
           <thead><tr><th>项目（点一行打开文件）</th><th style="width:170px">最后修改</th></tr></thead>
@@ -339,7 +347,7 @@ dialog .body{padding:16px 18px;max-height:60vh;overflow:auto}
       <div class="panel">
         <header><h2>自动提炼</h2></header>
         <div class="body"><form class="form" id="setForm">
-          <p class="muted">启用后，工具会把新增对话（含 Antigravity、Codex、WorkBuddy、Devin 等）交给所选引擎，生成“共用背景”和“项目状态”的更新。本机 Codex 使用已登录的 ChatGPT 订阅额度；API 接口按量付费，密钥只保存在本机，不进 Google Drive。</p>
+          <p class="muted">启用后，工具会把新增对话、共用背景（包括私密条目）、近期项目摘要和其他项目名称交给所选引擎，生成“共用背景”和“项目状态”的更新。本机 Codex 使用已登录的 ChatGPT 订阅额度；API 接口按量付费，密钥只保存在本机，不进 Google Drive。</p>
           <div role="radiogroup" aria-label="提炼引擎">
             <label class="check"><input type="radio" name="engine" value="codex"><span>本机 Codex（复用 ChatGPT 订阅额度，推荐）</span></label>
             <label class="check"><input type="radio" name="engine" value="api"><span>API 接口（OpenRouter 等 OpenAI 兼容接口，可作备用）</span></label>
@@ -465,6 +473,21 @@ function render(){
   marks();
   $('pendEmpty').hidden = n > 0; $('pendCount').textContent = n ? `共 ${n} 条` : '';
   detail();
+  const mem = c.memory || {};
+  if (mem.mode === 'layered') {
+    $('memMode').textContent = '分层背景';
+    put($('memBody'), `<p>核心背景 core.md：<b style="display:inline">${esc(mem.core_chars)}</b> / ${esc(mem.core_limit)} 字${mem.core_chars > mem.core_limit ? ' <span class="tag warn">超出上限</span>' : ''}</p>` +
+      `<table><thead><tr><th>文件</th><th style="width:90px">条目</th><th style="width:150px">入口里是否列出</th></tr></thead><tbody>` +
+      mem.files.map(f => `<tr><td>${esc(f.name)}</td><td class="num">${esc(f.facts)}</td><td>${f.private ? '<span class="tag">私密，不列出</span>' : (f.name === 'core' ? '每次都读' : '按需读取')}</td></tr>`).join('') +
+      `</tbody></table>`);
+    $('memFoot').hidden = true;
+  } else {
+    $('memMode').textContent = '单个 profile.md';
+    put($('memBody'), `<p>现在各 AI 每次任务前都要读完整份 profile.md（${esc(mem.profile_facts)} 条，${esc(mem.profile_chars)} 字）。</p>` +
+      (mem.draft ? `<p class="small muted">分层背景草稿已就绪：<span class="path">${esc(mem.draft_path)}</span>。草稿里的 _对照表.md 列出了原来每一条去了哪里，看过没问题再启用。</p>`
+                 : `<p class="small muted">还没有分层背景草稿。</p>`));
+    $('memFoot').hidden = !mem.draft;
+  }
   put($('projRows'), c.projects.map(p => `<tr class="click" data-project="${esc(p.name)}" tabindex="0"><td>${esc(p.name)}</td><td class="muted mono">${esc(p.updated)}</td></tr>`).join(''));
   $('projEmpty').hidden = c.projects.length > 0; $('projCount').textContent = c.projects.length ? `共 ${c.projects.length} 个` : '';
 
@@ -582,6 +605,8 @@ document.addEventListener('click', async e => {
       const r = await act('decide', {accept: mode !== 'reject', all: mode === 'all', ids: [...sel]});
       if (r.ok) { sel.clear(); toast(mode === 'reject' ? '已拒绝所选建议。' : '已写入，正在重新同步。'); } return; }
     case 'writes': return showWrites();
+    case 'memEnable': { if (!confirm('启用分层背景？启用后各 AI 的记忆入口会改为只读 core.md。原 profile.md 保留不动。')) return;
+      const r = await act('memory_enable', {}, true); if (r.ok) toast(r.message || '已启用。'); return; }
     case 'closeWrites': return $('writes').close();
     case 'test': { setResult(null, '正在测试连接…'); const r = await act('test', formData(), true); setResult(r.ok, r.message || '没有连上程序。'); return; }
     case 'resetForm': loadForm(); setResult(true, ''); return;

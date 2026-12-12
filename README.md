@@ -2,7 +2,8 @@
 
 A local-first conversation archive for people who switch between AI assistants and computers. Keep project state in Markdown, merge conversations in a synced folder, and let Claude Desktop look up where another assistant left off.
 
-**Desktop source 1.8.0 · Claude Desktop extension 1.0.0**  
+**Desktop source 1.9.0 · Claude Desktop extension 1.0.0**
+
 [中文快速上手](#中文快速上手) · [Development history](CHANGELOG.md) · [Claude extension setup](claude-desktop/README.md)
 
 ## Try it with synthetic data
@@ -46,9 +47,15 @@ python bridge.py --search "关键词" --limit 5
 
 Claude Desktop 使用同一份共享目录。在项目根目录运行 `python claude-desktop/build.py` 生成扩展包，再按扩展文档安装。查看历史前先在这台电脑完成一次桌面同步。项目和背景可直接读取。
 
+## 分层记忆与隐私
+
+单文件模式继续使用 `profile.md`。如要切换，先备份共享目录，再在其中准备 `memory-draft/core.md`，按需加入 `topics/*.md` 和 `private/*.md`。在控制台检查草稿并点击「启用分层背景」，草稿目录会改名为 `memory`。Claude Desktop 扩展 1.0.0 的背景读取仍使用原来的 `profile.md`。
+
+**私密文件也会随共享目录同步。** 读取指引和背景摘要会略过私密文件，但启用提炼后，程序可能把私密条目、新增对话、最近 30 个项目的摘要和其他项目名称一起交给所选引擎。人工确认只控制建议写入。若有不希望发送的内容，请保持提炼关闭。
+
 ## Data and verification
 
 - The selected sync provider receives the profile, project notes and device snapshots, including conversation text and device metadata. Choose a private folder; keep backups of project notes before simultaneous edits.
-- The dashboard binds to loopback. Distillation is optional. Enabling it sends selected conversation material to the configured engine. API keys are stored on the local computer. Suggested edits default to manual acceptance in the public build.
+- The dashboard binds to loopback. Distillation is optional. When enabled, it can send new conversation text, facts from `memory/private/`, up to 30 recent project summaries and other project names to the configured engine. Manual acceptance controls writes after that request. Keep distillation disabled for sensitive data. API keys are stored on the local computer. Suggested edits default to manual acceptance in the public build.
 - The public usage page links to provider dashboards and can query OpenRouter with an explicitly supplied key. It does not reuse desktop login sessions.
-- The cross-platform packages contained matching application sources. This repository distributes source, without the packaged Python runtimes. Historical desktop observations and outstanding native validation are recorded in the changelog.
+- The synthetic tests do not verify native installations or live provider accounts. This repository distributes source, without the packaged Python runtimes. Historical desktop observations and outstanding native validation are recorded in the changelog.

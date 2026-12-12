@@ -25,10 +25,20 @@ HOME = plat.HOME
 PROFILE = ROOT.parent / 'AI-shared-context.md'
 VIEW = ROOT
 PROJECTS = None
+MEMORY = None
 TZ = timezone(timedelta(hours=8))
 BEGIN = '<!-- AI_SHARED_MEMORY_BEGIN -->'
 END = '<!-- AI_SHARED_MEMORY_END -->'
-PARSER_VERSION = 2
+PARSER_VERSION = 3
+RECENT_PROJECT_DAYS = 14
+# Text that apps inject into the user's turn; removed wherever it appears.
+ENVELOPE = re.compile(r'<(recommended_plugins|environment_context|permissions instructions|in-app-browser-context'
+                      r'|image_local_path|system-reminder|turn_aborted)\b[^>]*>.*?</\1>', re.S)
+AGENTS_DUMP = re.compile(r'# AGENTS\.md instructions for [^\n]*\n.*?</INSTRUCTIONS>', re.S)
+# Whole messages written by a program, not by the user: conversation summaries and Orca's bot setup.
+MACHINE_TURN = ('<cb_summary>', '<conversation_history_summary>', '[Orca:', 'Orca: you were just created',
+                'The following is the Codex agent history')
+REPEAT_DAYS = 3
 
 
 def stamp():
@@ -78,15 +88,100 @@ def source_time(value, fallback):
     return fallback
 
 
+def question_reply(value):
+    """Codex's answer card: keep the question and the user's answer, drop the JSON."""
+    inner = value.removeprefix('<send_user_message_question_reply>').removesuffix('</send_user_message_question_reply>')
+    try:
+        items = json.loads(inner.strip())
+    except ValueError:
+        return value
+    lines = [f'回答「{item.get("question", "")}」：{item.get("answer", "")}'
+             for item in items if isinstance(item, dict) and item.get('answer')]
+    return '\n'.join(lines) or value
+
+
 def clean_message(text):
     # Exclude injected setup/context envelopes, rather than promoting them to user facts.
     value = text.replace('\r\n', '\n').replace('\r', '\n').strip()
-    value = re.sub(r'<system-reminder\b[^>]*>.*?</system-reminder>', '', value, flags=re.S).strip()
+    if value.startswith(MACHINE_TURN):
+        return ''
+    value = ENVELOPE.sub('', value)
+    value = AGENTS_DUMP.sub('', value).strip()
+    value = re.sub(r'^## My request:\s*', '', value)
+    if value.startswith('<send_user_message_question_reply>'):
+        value = question_reply(value.rstrip())
     if value.startswith(('<environment_context>', '# AGENTS.md instructions',
                          '<permissions instructions>', '<turn_aborted>',
                          'Base directory for this skill:', '<external_codex_apps_', '<heartbeat>')):
         return ''
-    return value
+    return value.strip()
+
+
+def orca_bot(data):
+    """True for a session that an Orca bot ran: it started in the bot's home folder or with Orca's setup prompt.
+
+    Only the session's own metadata and its user turns are checked, so a chat that merely
+    talks about Orca bots is not mistaken for one.
+    """
+    for raw in data.splitlines()[:60]:
+        try:
+            item = json.loads(raw)
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(item, dict):
+            continue
+        payload = item.get('payload') if isinstance(item.get('payload'), dict) else {}
+        cwd = str(payload.get('cwd') or item.get('cwd') or '').replace('\\', '/')
+        if '/.orca/bots/' in cwd + '/':
+            return True
+        message = payload if item.get('type') == 'response_item' else item.get('message')
+        if isinstance(message, dict) and message.get('role') == 'user':
+            if text_content(message.get('content')).lstrip().startswith('[Orca:'):
+                return True
+    return False
+
+
+def repeat_key(text):
+    return re.sub(r'\s+', ' ', text).strip()[:300]
+
+
+def mark_repeats(manifest, root):
+    """Tag user turns that recur on several days as automation: scheduled prompts, not the user speaking.
+
+    Returns the keys whose stored messages changed.
+    """
+    loaded, days = {}, {}
+    for key in manifest:
+        try:
+            messages = json.loads((root / 'messages' / (key + '.json')).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        loaded[key] = messages
+        for msg in messages:
+            if msg.get('role') == 'user' and len(msg.get('text', '')) >= 12:
+                days.setdefault(repeat_key(msg['text']), set()).add(str(msg.get('time', ''))[:10])
+    repeated = {text for text, dates in days.items() if len(dates) >= REPEAT_DAYS}
+    changed = []
+    for key, messages in loaded.items():
+        dirty = False
+        for msg in messages:
+            auto = msg.get('role') == 'user' and repeat_key(msg.get('text', '')) in repeated
+            if auto and msg.get('origin') != 'automation':
+                msg['origin'], dirty = 'automation', True
+            elif not auto and msg.get('origin') == 'automation':
+                del msg['origin']
+                dirty = True
+        users = [m for m in messages if m.get('role') == 'user']
+        if manifest[key].get('origin') != 'bot':
+            # No turn left from the user: an app's own review run or a pushed notification.
+            origin = 'automation' if all(m.get('origin') == 'automation' for m in users) else ''
+            if manifest[key].get('origin', '') != origin:
+                manifest[key]['origin'] = origin
+                dirty = True
+        if dirty:
+            write_atomic(root / 'messages' / (key + '.json'), json.dumps(messages, ensure_ascii=False, indent=2))
+            changed.append(key)
+    return changed
 
 
 def parse_jsonl(data, app, fallback):
@@ -315,15 +410,39 @@ def pointer_block():
     search = plat.search_command()
     lines = [BEGIN, '## AI 共用背景、项目状态与跨软件聊天档案', '',
              '请遵循用户的语言偏好；跨工具接续工作时可按需查阅共享背景。',
-             '以下文件由「AI 记忆同步」在本机维护，请按顺序使用。', '',
-             f'1. 共用背景 `{PROFILE.as_posix()}`。开始任务前先读。']
+             '以下文件由「AI 记忆同步」在本机维护，请按顺序使用。', '']
+    step = 1
+    if MEMORY is not None and (MEMORY / 'core.md').is_file():
+        import memory_store
+        lines.append(f'{step}. 核心背景 `{(MEMORY / "core.md").as_posix()}`。开始任务前先读，篇幅很短。')
+        step += 1
+        topics = memory_store.topic_index(MEMORY.parent)
+        if topics:
+            described = '；'.join(f'{name}（{text[:60]}）' if text else name for name, text in topics)
+            lines.append(f'{step}. 主题背景 `{(MEMORY / "topics").as_posix()}`。任务涉及时再读对应文件，'
+                         f'不要一次全读：{described}。')
+            step += 1
+    else:
+        lines.append(f'{step}. 共用背景 `{PROFILE.as_posix()}`。开始任务前先读。')
+        step += 1
     if PROJECTS is not None:
-        names = sorted((p.stem for p in PROJECTS.glob('*.md')
-                        if p.name != 'README.md' and not p.name.startswith(('_', '.'))), key=str.casefold)
-        lines.append(f'2. 项目状态 `{PROJECTS.as_posix()}`。每个项目一个文件，记录目标、现状、已做决定、下一步和交接记录。'
+        cutoff = datetime.now().timestamp() - RECENT_PROJECT_DAYS * 86400
+        recent = []
+        for path in PROJECTS.glob('*.md'):
+            if path.name == 'README.md' or path.name.startswith(('_', '.')):
+                continue
+            try:
+                if path.stat().st_mtime >= cutoff:
+                    recent.append(path.stem)
+            except OSError:
+                continue
+        recent.sort(key=str.casefold)
+        lines.append(f'{step}. 项目状态 `{PROJECTS.as_posix()}`。每个项目一个文件，记录目标、现状、已做决定、下一步和交接记录。'
                      '任务属于某个项目时，先读对应文件。'
-                     + (f'当前项目：{"、".join(names[:20])}。' if names else '目前还没有项目文件。'))
-    lines.append(f'{3 if PROJECTS is not None else 2}. 聊天档案，需要查过往细节时再用。'
+                     + (f'近 {RECENT_PROJECT_DAYS} 天有更新的项目：{"、".join(recent[:20])}。其他项目也在这个目录，按文件名查找。'
+                        if recent else '其他项目按文件名查找。'))
+        step += 1
+    lines.append(f'{step}. 聊天档案，需要查过往细节时再用。'
                  f'目录 `{(VIEW / "index.md").as_posix()}`，最近对话线索 `{(VIEW / "recent.md").as_posix()}`，'
                  f'会话原文 `{(VIEW / "archive").as_posix()}`。汇总了各台电脑上 ChatGPT、Claude、Codex、'
                  'WorkBuddy、Grok Bot、Devin、Antigravity 的聊天。'
@@ -391,6 +510,7 @@ def sync(publish=False, quiet=False):
                     title, messages, malformed = parse_antigravity(data, fallback, path)
                 else:
                     title, messages, malformed = parse_jsonl(data, app, fallback)
+            origin = 'bot' if app != 'Devin' and orca_bot(data) else ''
             if malformed:
                 errors.append(f'{app} {path.name}：有 {malformed} 行无法解析')
             if not messages:
@@ -405,13 +525,14 @@ def sync(publish=False, quiet=False):
             manifest[key] = {'app': app, 'title': title, 'source': str(path),
                              'cid': conversation_id(app, path),
                              'sha256': digest, 'parser_version': PARSER_VERSION, 'messages': len(messages),
-                             'latest': max(m['time'] for m in messages), 'synced_at': stamp()}
+                             'latest': max(m['time'] for m in messages), 'synced_at': stamp(), 'origin': origin}
             if app == 'Devin':
                 manifest[key]['devin_revision'] = digest
                 manifest[key]['sha256'] = hashlib.sha256(json.dumps(messages).encode()).hexdigest()
             changed += 1
         except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError) as exc:
             errors.append(f'{app} {path.name}：{describe(exc)}')
+    changed += len(mark_repeats(manifest, ROOT))
     ordered = sorted(manifest.items(), key=lambda x: x[1]['latest'], reverse=True)
     index = ['# 统一聊天档案', '', f'更新时间 {stamp()}', '',
              f'[共用背景]({PROFILE.as_posix()}) · [最近对话](recent.md)', '']

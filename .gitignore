@@ -26,3 +26,5 @@ config.json
 seed-snapshot.json
 api-key
 openrouter-key
+memory/
+memory-draft/

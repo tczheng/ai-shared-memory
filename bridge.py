@@ -19,6 +19,7 @@ import sync_memory as collector
 import export_import as exports
 import projects
 import distill
+import memory_store
 
 BASE = plat.BASE
 EXPORT_APPS = (exports.CHATGPT, exports.CLAUDE)
@@ -26,8 +27,10 @@ LABELS = {exports.CHATGPT: 'ChatGPT（官方导出）', exports.CLAUDE: 'Claude�
           'Claude': 'Claude Cowork'}
 STALE_DAYS = 3
 HEARTBEAT_SECONDS = 3600
-RENDER_VERSION = 3
+RENDER_VERSION = 4
 DIGEST_BYTES = 60000
+AUTO_MARK = ' · 自动任务'
+ORIGINS = {'bot': 'Orca 机器人', 'automation': '定时或自动任务'}
 ARCHIVE_FILE = re.compile(r'^[0-9a-f]{24}\.(md|html)$')
 MONTH = re.compile(r'^\d{4}-\d{2}')
 log = logging.getLogger('ai-memory-sync')
@@ -62,8 +65,10 @@ def summarize(record):
     content = digest(json.dumps([[m['role'], t, m['text']] for m, t in zip(messages, times)],
                                 ensure_ascii=False))
     first = messages[0]
-    users = [(t, m['text'][:900]) for m, t in zip(messages, times) if m['role'] == 'user']
+    users = [(t, m['text'][:900]) for m, t in zip(messages, times)
+             if m['role'] == 'user' and m.get('origin') != 'automation']
     return {'app': app, 'title': title, 'cid': str(record.get('cid') or ''), 'hash': content,
+            'origin': str(record.get('origin') or ''),
             'fp': digest(app + first['role'] + times[0] + first['text']) if times[0] else '',
             'latest': max(dated) if dated else '', 'first': min(dated) if dated else '',
             'count': len(messages), 'users': users[-3:], 'opening': users[0][1][:160] if users else ''}
@@ -186,6 +191,8 @@ def publish_device(hub, local, device, errors, extra):
             continue
         current[key] = {'app': meta['app'], 'title': meta['title'], 'messages': messages,
                         'cid': meta.get('cid') or collector.conversation_id(meta['app'], meta.get('source', key))}
+        if meta.get('origin'):
+            current[key]['origin'] = meta['origin']
     main_path = hub / 'devices' / (device + '.json')
     exports_path = hub / 'devices' / (device + '-exports.json')
     cache = local / 'remote-cache'
@@ -601,15 +608,19 @@ BRAND_SVG = ('<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke
 def render_record(view, key, item, record):
     app, messages = label(item['app']), valid_messages(record)
     span = f'{item["first"][:10]} 至 {item["latest"][:10]}' if item['latest'] else '日期不详'
+    origin = ORIGINS.get(item.get('origin', ''), '')
     text = (f'# {item["title"]}\n\n软件 {app}\n\n时间 {span}，共 {len(messages)} 条消息\n\n'
-            '历史资料，用户当前请求优先。\n\n')
-    text += '\n\n'.join(f'## {m["role"]} · {m.get("time") or "时间不详"}\n\n{m["text"]}' for m in messages)
+            + (f'来源：{origin}，不参与背景提炼。\n\n' if origin else '')
+            + '历史资料，用户当前请求优先。\n\n')
+    text += '\n\n'.join(f'## {m["role"]} · {m.get("time") or "时间不详"}'
+                          + (AUTO_MARK if m.get('origin') == 'automation' else '') + f'\n\n{m["text"]}'
+                          for m in messages)
     collector.write_atomic(view / 'archive' / (key + '.md'), text)
 
     cards = []
     for idx, m in enumerate(messages):
         is_user = m['role'] == 'user'
-        role_label = '用户提问' if is_user else f'{html.escape(app)} 回复'
+        role_label = ('自动任务' if m.get('origin') == 'automation' else '用户提问') if is_user else f'{html.escape(app)} 回复'
         when = html.escape(str(m.get('time') or '时间不详').replace('T', ' ')[:19])
         cls = 'msg-card user' if is_user else 'msg-card assistant'
         cards.append(
@@ -792,10 +803,7 @@ def write_recent(view, rows):
 
 def write_digest(view, profile, ordered, apps, devices, rows, project_list):
     """Size-capped summary that can be attached to a cloud session."""
-    try:
-        background = profile.read_text(encoding='utf-8').strip()[:6000]
-    except OSError:
-        background = '（共用背景文件暂时无法读取）'
+    background = memory_store.background_text(profile.parent, profile) or '（共用背景文件暂时无法读取）'
     head = ['# 跨 AI 聊天档案摘要', '',
             f'由「AI 记忆同步」{plat.VERSION} 生成，汇总 {devices} 台电脑上的 {len(ordered)} 个会话。'
             '本文件供云端 Devin 等无法直接读取本机文件的助手使用。', '',
@@ -860,8 +868,14 @@ def refresh_view(hub, local, view, profile, snapshots, metas):
     except OSError:
         profile_mark = ''
     project_list = projects.list_projects(hub)
+    memory_marks = []
+    for label, path in memory_store.files(hub):
+        try:
+            memory_marks.append(f'{label}/{path.stat().st_size}/{path.stat().st_mtime_ns}')
+        except OSError:
+            continue
     state = digest(json.dumps([RENDER_VERSION, plat.VERSION, devices, profile_mark, str(view), str(profile),
-                               [p['mark'] for p in project_list],
+                               [p['mark'] for p in project_list], memory_marks,
                                sorted((k, v[2]['hash'], v[2]['title']) for k, v in combined.items())]))
     catalog_path = view / 'catalog.json'
     catalog = load_json(catalog_path, {})
@@ -891,7 +905,7 @@ def refresh_view(hub, local, view, profile, snapshots, metas):
     collector.write_atomic(catalog_path, json.dumps({
         'state': state if complete else '', 'render': RENDER_VERSION,
         'conversations': {key: {'app': item['app'], 'title': item['title'], 'latest': item['latest'],
-                                'count': item['count'], 'hash': item['hash']}
+                                'count': item['count'], 'hash': item['hash'], 'origin': item.get('origin', '')}
                           for key, (_, _, item) in ordered}}, ensure_ascii=False))
     return combined, devices
 
@@ -913,6 +927,12 @@ def run_once(hub, local, publish=True, extra=()):
     projects.ensure(hub)
     collector.ROOT, collector.PROFILE, collector.VIEW = local / 'local', profile, view
     collector.PROJECTS = projects.folder(hub)
+    collector.MEMORY = memory_store.folder(hub) if memory_store.active(hub) else None
+    absorbed = 0
+    try:
+        absorbed = memory_store.absorb_legacy(hub, profile)
+    except (OSError, ValueError) as exc:
+        log.warning('absorb legacy profile lines failed: %s', exc)
     # sync() is serialized by the outer OS lock in both GUI and CLI modes.
     collector.sync(publish, quiet=True)
     report = load_json(collector.ROOT / 'status.json', {})
@@ -949,6 +969,12 @@ def run_once(hub, local, publish=True, extra=()):
         warnings.append('背景提炼未完成：' + distill_state['last_error'])
     if plat.translocated():
         warnings.append('应用正从临时位置运行。请退出后把它拖入“应用程序”文件夹再打开。')
+    if absorbed:
+        warnings.append(f'有 {absorbed} 条新事实写进了旧的 profile.md（可能来自尚未升级的电脑），已移到 memory/topics/待归类.md。')
+    if memory_store.draft_ready(hub):
+        warnings.append('分层背景草稿已就绪：在“背景与项目”页查看后点“启用分层背景”。')
+    if memory_store.active(hub) and memory_store.core_size(hub) > memory_store.CORE_LIMIT:
+        warnings.append(f'核心背景 core.md 已超过 {memory_store.CORE_LIMIT} 字，建议把不常用的内容移到 topics/。')
     by_app, export_counts = {}, {}
     for _, _, item in combined.values():
         by_app[item['app']] = by_app.get(item['app'], 0) + 1

@@ -6,7 +6,7 @@ import socket
 import subprocess
 import sys
 
-VERSION = '1.8.0'
+VERSION = '1.9.0'
 IS_WIN = os.name == 'nt'
 IS_MAC = sys.platform == 'darwin'
 HOME = Path.home()

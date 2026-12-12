@@ -19,6 +19,7 @@ import webbrowser
 import platform_support as plat
 import distill
 import projects
+import memory_store
 import usage as usage_data
 
 log = logging.getLogger('ai-memory-sync')
@@ -327,12 +328,15 @@ class Controller:
                 self.render(self.last_report)
         else:
             proc, added, written = result.get('processed', 0), result.get('added', 0), result.get('written', 0)
+            skipped = result.get('duplicates', 0)
             if written:
                 sub = f'已自动写入 {written} 条更新并完成原文件备份，可点击“最近写入”核对内容。'
             elif added:
                 sub = f'请在下方列表审阅这 {added} 条建议，勾选后点击“接受所选”或“全部接受”。'
             else:
                 sub = '已分析完新增会话，未发现需要写入长期背景或项目状态的新变动。'
+            if skipped:
+                sub += f' 另有 {skipped} 条与已有背景重复，已跳过。'
             self.distill_state.update({
                 'tone': 'ok', 'active': False,
                 'headline': f'提炼完成（耗时 {elapsed}）：共分析 {proc} 个对话，生成 {added} 条更新',
@@ -380,6 +384,18 @@ class Controller:
             self._context = (0.0, None)
         plat.open_path(path)
         return {'ok': True, 'message': f'已打开项目文件「{name}」。'}
+
+    def enable_memory(self):
+        with self.lock:
+            try:
+                outcome = memory_store.enable(self.hub, self.hub / 'profile.md')
+            except (OSError, ValueError) as error:
+                return {'ok': False, 'message': f'没有启用：{error}'}
+            self._context = (0.0, None)
+            self.request_sync()
+        if outcome == 'already':
+            return {'ok': True, 'message': '分层背景已经启用。'}
+        return {'ok': True, 'message': '已启用分层背景，正在更新各个 AI 的记忆入口。原 profile.md 保留不动。'}
 
     def recent_writes(self):
         return {'items': [{'when': str(item.get('settled', ''))[:16].replace('T', ' '),
@@ -519,6 +535,8 @@ class Controller:
     def open_target(self, target):
         places = {
             'hub': self.hub, 'projects': projects.folder(self.hub), 'profile': self.hub / 'profile.md',
+            'background': memory_store.folder(self.hub) if memory_store.active(self.hub) else self.hub / 'profile.md',
+            'memory_draft': memory_store.draft_folder(self.hub),
             'log': self.local / 'sync.log', 'backups': distill.folder(self.local) / 'backups',
             'digest': self.local / 'shared-view/devin-digest.md',
         }
@@ -625,9 +643,12 @@ class Controller:
         items = []
         for item in distill.pending(self.local):
             sources = item.get('sources') or []
+            if item.get('target') == 'profile':
+                kind = '替换原条目' if item.get('action') == 'update' else '新增一条'
+            else:
+                kind = '整段替换' if item.get('section') in projects.REPLACED else '追加一条'
             items.append({
-                'id': item['id'], 'where': projects.describe(item),
-                'kind': '整段替换' if item.get('section') in projects.REPLACED else '追加一条',
+                'id': item['id'], 'where': projects.describe(item), 'kind': kind,
                 'text': item['text'], 'reason': item.get('reason', ''),
                 'source': f'{sources[0].get("app", "")} {sources[0].get("date", "")}' if sources else '',
                 'sources': [f'{s.get("app", "")} · {s.get("date", "")} · {s.get("title", "")}' for s in sources]})
@@ -644,6 +665,7 @@ class Controller:
             'projects': [{'name': p['name'],
                           'updated': datetime.fromtimestamp(p['mtime']).strftime('%Y-%m-%d %H:%M')}
                          for p in projects.list_projects(self.hub)],
+            'memory': memory_store.summary(self.hub, self.hub / 'profile.md'),
             'settings': {key: cfg[key] for key in ('enabled', 'engine', 'base_url', 'model', 'days', 'auto_accept')}
                         | {'has_key': bool(distill.load_key(self.local)), 'configured': ready},
         }
@@ -818,6 +840,7 @@ def make_handler(controller, token, page):
                     '/api/distill': c.distill_now,
                     '/api/decide': lambda: c.decide(bool(body.get('accept')), body.get('ids'), bool(body.get('all'))),
                     '/api/project': lambda: c.new_project(body.get('name')),
+                    '/api/memory_enable': c.enable_memory,
                     '/api/settings': lambda: c.save_settings(body),
                     '/api/test': lambda: c.test_settings(body),
                     '/api/background': lambda: (c.set_background(body.get('on')), {'ok': True})[1],
