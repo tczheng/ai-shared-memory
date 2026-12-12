@@ -68,7 +68,7 @@ def summarize(record):
     users = [(t, m['text'][:900]) for m, t in zip(messages, times)
              if m['role'] == 'user' and m.get('origin') != 'automation']
     return {'app': app, 'title': title, 'cid': str(record.get('cid') or ''), 'hash': content,
-            'origin': str(record.get('origin') or ''),
+            'origin': str(record.get('origin') or ''), 'surface': str(record.get('surface') or ''),
             'fp': digest(app + first['role'] + times[0] + first['text']) if times[0] else '',
             'latest': max(dated) if dated else '', 'first': min(dated) if dated else '',
             'count': len(messages), 'users': users[-3:], 'opening': users[0][1][:160] if users else ''}
@@ -191,8 +191,9 @@ def publish_device(hub, local, device, errors, extra):
             continue
         current[key] = {'app': meta['app'], 'title': meta['title'], 'messages': messages,
                         'cid': meta.get('cid') or collector.conversation_id(meta['app'], meta.get('source', key))}
-        if meta.get('origin'):
-            current[key]['origin'] = meta['origin']
+        for field in ('origin', 'surface'):
+            if meta.get(field):
+                current[key][field] = meta[field]
     main_path = hub / 'devices' / (device + '.json')
     exports_path = hub / 'devices' / (device + '-exports.json')
     cache = local / 'remote-cache'
@@ -611,6 +612,7 @@ def render_record(view, key, item, record):
     origin = ORIGINS.get(item.get('origin', ''), '')
     text = (f'# {item["title"]}\n\n软件 {app}\n\n时间 {span}，共 {len(messages)} 条消息\n\n'
             + (f'来源：{origin}，不参与背景提炼。\n\n' if origin else '')
+            + ('经由 Orca 运行。\n\n' if item.get('surface') == 'Orca' else '')
             + '历史资料，用户当前请求优先。\n\n')
     text += '\n\n'.join(f'## {m["role"]} · {m.get("time") or "时间不详"}'
                           + (AUTO_MARK if m.get('origin') == 'automation' else '') + f'\n\n{m["text"]}'
@@ -876,7 +878,8 @@ def refresh_view(hub, local, view, profile, snapshots, metas):
             continue
     state = digest(json.dumps([RENDER_VERSION, plat.VERSION, devices, profile_mark, str(view), str(profile),
                                [p['mark'] for p in project_list], memory_marks,
-                               sorted((k, v[2]['hash'], v[2]['title']) for k, v in combined.items())]))
+                               sorted((k, v[2]['hash'], v[2]['title'], v[2].get('origin', ''), v[2].get('surface', ''))
+                                      for k, v in combined.items())]))
     catalog_path = view / 'catalog.json'
     catalog = load_json(catalog_path, {})
     if catalog.get('state') == state and (view / 'index.md').exists() and (view / 'devin-digest.md').exists():
@@ -886,6 +889,7 @@ def refresh_view(hub, local, view, profile, snapshots, metas):
     for key, (name, source_key, item) in combined.items():
         old = known.get(key, {})
         if old.get('hash') != item['hash'] or old.get('title') != item['title'] \
+                or old.get('origin', '') != item.get('origin', '') or old.get('surface', '') != item.get('surface', '') \
                 or not (view / 'archive' / (key + '.md')).exists():
             pending.setdefault(name, []).append((key, source_key, item))
     for name, wanted in pending.items():
@@ -905,7 +909,8 @@ def refresh_view(hub, local, view, profile, snapshots, metas):
     collector.write_atomic(catalog_path, json.dumps({
         'state': state if complete else '', 'render': RENDER_VERSION,
         'conversations': {key: {'app': item['app'], 'title': item['title'], 'latest': item['latest'],
-                                'count': item['count'], 'hash': item['hash'], 'origin': item.get('origin', '')}
+                                'count': item['count'], 'hash': item['hash'], 'origin': item.get('origin', ''),
+                                'surface': item.get('surface', '')}
                           for key, (_, _, item) in ordered}}, ensure_ascii=False))
     return combined, devices
 

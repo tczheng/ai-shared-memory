@@ -2,7 +2,7 @@
 
 A local-first conversation archive for people who switch between AI assistants and computers. Keep project state in Markdown, merge conversations in a synced folder, and let Claude Desktop look up where another assistant left off.
 
-**Desktop source 1.9.0 · Claude Desktop extension 1.0.0**
+**Desktop source 1.9.1 · Claude Desktop extension 1.0.0**
 
 [中文快速上手](#中文快速上手) · [Development history](CHANGELOG.md) · [Claude extension setup](claude-desktop/README.md)
 
@@ -26,9 +26,11 @@ The end-to-end test imports two revisions of a fictional conversation through th
 | Project memory | Stores a shared profile and individual project notes. Optional distillation proposes updates from new conversations. |
 | Claude Desktop extension | Looks up the profile, project notes and archived text on demand. Optional handoff writes append a dated note to an existing project. |
 
-Local sources include Codex, WorkBuddy, Devin Desktop, Claude Cowork, Grok Bot and Antigravity where their expected local formats are available. Web Gemini support is tracked in the changelog. The desktop interface is in Chinese.
+Local sources include Codex, WorkBuddy, Devin Desktop, Claude Cowork, Claude Code, Gemini CLI, Grok Bot and Antigravity where their expected local formats are available. Orca labels are matched to native Codex and Claude Code transcripts using local session metadata. Recognized bot sessions are excluded from distillation. Gemini web exports remain a separate feature request. The desktop interface is in Chinese.
 
 ## 中文快速上手
+
+1.9.1 新增 Claude Code 和 Gemini CLI 会话采集。Orca 中运行的 Codex 和 Claude Code 会话沿用原始记录，标注来源。提炼时会跳过已识别的机器人会话，并尝试跳过分支会话中已经处理过的开头。
 
 1. 在 Windows 或 macOS 安装 Python 3.11 或更高版本。图形界面和目录选择器需要 Tk。若要跨电脑同步，在两端安装 Google Drive 桌面版。
 2. 在自己的私人同步空间建一个空的 `AI-Shared-Memory` 文件夹，和本代码仓库分开存放。

@@ -15,6 +15,7 @@ This is a retrospective of the desktop sync tool. Dates below refer to original 
 | 2026-11-30 | 1.8.0 | Added a usage dashboard. The private build exercised desktop quota readers on Windows. OpenRouter with a live key and the packaged Mac build still needed independent verification. | Preserved Windows and macOS packages and handoff. |
 | 2026-12-07 | Public source edition of 1.8.0 | Unified the matching platform sources, provided a blank profile, removed seeded conversation loading and private migration identifiers, and added reproducible fixture tests. The public quota page uses service links and an optional user-supplied OpenRouter key. | Source comparison and tests described in the README. |
 | 2026-12-11 | 1.9.0 | Added optional layered memory, draft activation, incremental distillation, fact matching and filters for repeated automated prompts. Preserved single-file profiles. | Windows desktop package and source comparison against 1.8.0. |
+| 2026-12-11 | 1.9.1 | Added Claude Code and Gemini CLI transcripts, Orca session and bot labels, and detection of copied conversation prefixes during distillation. Added a dashboard icon. The public usage panel links to Claude settings. | Matching Windows and macOS application sources. |
 
 The retained records do not establish separate versioned releases for every minor number. A Gemini web export adapter is a proposed follow-up.
 

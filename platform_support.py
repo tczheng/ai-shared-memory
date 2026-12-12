@@ -6,7 +6,7 @@ import socket
 import subprocess
 import sys
 
-VERSION = '1.9.0'
+VERSION = '1.9.1'
 IS_WIN = os.name == 'nt'
 IS_MAC = sys.platform == 'darwin'
 HOME = Path.home()
@@ -50,6 +50,42 @@ def grok_cache():
     if IS_WIN:
         return roaming() / 'Grok Bot/sand-client-persistence'
     return HOME / 'Library/Application Support/Grok Bot/sand-client-persistence'
+
+
+def orca_dirs():
+    """Orca's own data folders (Electron userData); the first that exists is used."""
+    if IS_WIN:
+        return [roaming() / 'orca', roaming() / 'Orca']
+    if IS_MAC:
+        return [HOME / 'Library/Application Support/orca', HOME / 'Library/Application Support/Orca']
+    return [HOME / '.config/orca', HOME / '.config/Orca']
+
+
+def claude_code_homes():
+    """Claude Code config folders: the default one, CLAUDE_CONFIG_DIR, and the accounts Orca keeps."""
+    homes = [HOME / '.claude']
+    if os.environ.get('CLAUDE_CONFIG_DIR'):
+        homes.append(Path(os.environ['CLAUDE_CONFIG_DIR']))
+    for base in orca_dirs():
+        profiles = base / 'claude-profiles'
+        if profiles.is_dir():
+            for profile in sorted(profiles.iterdir()):
+                if (profile / 'home').is_dir():
+                    homes.append(profile / 'home')
+    seen, result = set(), []
+    for home in homes:
+        try:
+            key = os.path.normcase(os.path.realpath(home))
+        except OSError:
+            continue
+        if key not in seen and home.is_dir():
+            seen.add(key)
+            result.append(home)
+    return result
+
+
+def gemini_cli_chats():
+    return HOME / '.gemini/tmp'
 
 
 def antigravity_sessions():

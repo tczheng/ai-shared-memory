@@ -352,7 +352,60 @@ def archived_messages(view, key):
     return result
 
 
-def read_conversation(view, key, since=None, legacy=False):
+_OPENINGS = {}
+
+
+def same_text(text):
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def opening_key(messages):
+    """A fingerprint of the first two substantial user turns, to spot copies of a conversation."""
+    users = [same_text(body) for role, _, body, automated in messages if role == 'user' and not automated]
+    users = [text for text in users if len(text) >= 8][:2]
+    return hashlib.sha256('\n'.join(users).encode('utf-8')).hexdigest()[:16] if len(users) == 2 else ''
+
+
+def fork_index(view, catalog, done):
+    """{fingerprint: key} of conversations already distilled. Cached per archive file version."""
+    index = {}
+    for key in catalog:
+        if not done.get(key):
+            continue
+        path = Path(view) / 'archive' / (key + '.md')
+        try:
+            stamp = path.stat().st_mtime_ns
+        except OSError:
+            continue
+        cached = _OPENINGS.get(key)
+        if not cached or cached[0] != stamp:
+            try:
+                cached = (stamp, opening_key(archived_messages(view, key)))
+            except (OSError, UnicodeDecodeError):
+                continue
+            _OPENINGS[key] = cached
+        if cached[1]:
+            index.setdefault(cached[1], key)
+    return index
+
+
+def copied_turns(view, key, parent):
+    """How many leading turns a conversation shares with the one it was copied from
+    (resume, fork, or Orca's "continue in terminal" copy the old turns into a new session)."""
+    try:
+        mine = [m for m in archived_messages(view, key) if not m[3]]
+        theirs = [m for m in archived_messages(view, parent) if not m[3]]
+    except (OSError, UnicodeDecodeError):
+        return 0
+    count = 0
+    for first, second in zip(mine, theirs):
+        if first[0] != second[0] or same_text(first[2]) != same_text(second[2]):
+            break
+        count += 1
+    return count
+
+
+def read_conversation(view, key, since=None, legacy=False, skip=0):
     """The part of a conversation not yet distilled, size-capped, plus a little earlier context.
 
     Returns (text, time of the last message). The text is empty when nothing new from the user is left.
@@ -368,7 +421,7 @@ def read_conversation(view, key, since=None, legacy=False):
     elif legacy:
         start = max(0, len(kept) - LEGACY_TAIL)
     else:
-        start = 0
+        start = min(skip, len(kept))
     fresh = kept[start:]
     if not any(m[0] == 'user' for m, _ in fresh):
         return '', last
@@ -569,11 +622,25 @@ def run_batch(hub, local, config, device, profile, on_batch_start=None):
     items = backlog(hub, local, cfg)
     view = Path(local) / 'shared-view'
     done = done_map(hub)
+    catalog = load(view / 'catalog.json', {}).get('conversations', {})
+    forks = None
     batch, blocks, finished, used, unreadable, reached = [], [], {}, 0, 0, {}
     for key_, meta in items:
         since, legacy = read_point(done.get(key_, ()))
+        skip = 0
+        if since is None and not legacy:
+            # A new conversation that starts with the same turns as one already distilled is a copy:
+            # read only what comes after the copied part.
+            if forks is None:
+                forks = fork_index(view, catalog, done)
+            try:
+                parent = forks.get(opening_key(archived_messages(view, key_)))
+            except (OSError, UnicodeDecodeError):
+                parent = None
+            if parent and parent != key_:
+                skip = copied_turns(view, key_, parent)
         try:
-            text, last = read_conversation(view, key_, since, legacy)
+            text, last = read_conversation(view, key_, since, legacy, skip)
         except OSError:
             unreadable += 1
             continue
@@ -587,7 +654,8 @@ def run_batch(hub, local, config, device, profile, on_batch_start=None):
         batch.append((key_, meta))
         reached[key_] = mark
         used += len(text)
-        blocks.append(f'=== 对话 {len(batch)} ===\n软件：{LABELS.get(meta.get("app"), meta.get("app", ""))}\n'
+        via = '（经由 Orca）' if meta.get('surface') == 'Orca' else ''
+        blocks.append(f'=== 对话 {len(batch)} ===\n软件：{LABELS.get(meta.get("app"), meta.get("app", ""))}{via}\n'
                       f'标题：{meta.get("title", "")}\n最近时间：{str(meta.get("latest", ""))[:10]}\n{text}')
     added = 0
     if batch:

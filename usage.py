@@ -129,6 +129,7 @@ def openrouter(local):
 
 def collect(local):
     portals = [
+        ('claude', 'Claude', 'https://claude.ai/settings/usage'),
         ('codex', 'Codex', 'https://chatgpt.com/codex/settings/usage'),
         ('devin', 'Devin', 'https://app.devin.ai'),
         ('workbuddy', 'WorkBuddy', 'https://www.codebuddy.cn/profile/plan'),
